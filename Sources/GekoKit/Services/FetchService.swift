@@ -92,15 +92,17 @@ final class FetchService {
     }
 
     func needFetch(path: String?, cache: Bool) async throws -> Bool {
+        return true
+
         let path = try locateDependencies(at: path)
         let config = try fetchConfig(path: path)
         let plugins = try await fetchPlugins(config: config)
-        
+
         let dependenciesManifestPath = path.appending(
             components: Constants.gekoDirectoryName,
             Manifest.dependencies.fileName(path)
         )
-        
+
         let packageManifestPath = try manifestFilesLocator.locatePackageManifest(at: path)
 
         var cocoapodsDependencies: CocoapodsDependencies? = nil
@@ -108,11 +110,11 @@ final class FetchService {
         if fileHandler.exists(dependenciesManifestPath) {
             cocoapodsDependencies = try dependenciesModelLoader.loadDependencies(at: path, with: plugins).cocoapods
         }
-        
+
         if let packageManifestPath {
             packageSettings = try packageSettingsLoader.loadPackageSettings(at: packageManifestPath.parentDirectory, with: plugins)
         }
-        
+
         return try dependenciesController.needFetch(
             cocoapodsDependencies: cocoapodsDependencies,
             packagePath: packageManifestPath,
@@ -121,7 +123,7 @@ final class FetchService {
             cache: cache
         )
     }
-    
+
     func fetchPluginsOnly(path: String?) async throws {
         let path = try locateDependencies(at: path)
         let config = try fetchConfig(path: path)
@@ -201,23 +203,23 @@ final class FetchService {
         }
 
         let dependenciesManifest: GekoCore.DependenciesGraph
-        var cocoapodsDependencies: CocoapodsDependencies? = nil
+        var dependencies: Dependencies? = nil
         var packageSettings: PackageSettings? = nil
-        
+
         if fileHandler.exists(dependenciesManifestPath) {
-            cocoapodsDependencies = try dependenciesModelLoader.loadDependencies(at: path, with: plugins).cocoapods
+            dependencies = try dependenciesModelLoader.loadDependencies(at: path, with: plugins)
         }
-        
+
         if let packageManifestPath {
             packageSettings = try packageSettingsLoader.loadPackageSettings(at: packageManifestPath.parentDirectory, with: plugins)
         }
-        
+
         if update {
             dependenciesManifest = try await dependenciesController.update(
                 at: path,
                 config: config,
                 passthroughArguments: passthroughArguments,
-                cocoapodsDependencies: cocoapodsDependencies,
+                dependencies: dependencies,
                 packagePath: packageManifestPath,
                 packageSettings: packageSettings
             )
@@ -226,7 +228,7 @@ final class FetchService {
                 at: path,
                 config: config,
                 passthroughArguments: passthroughArguments,
-                cocoapodsDependencies: cocoapodsDependencies,
+                dependencies: dependencies,
                 packagePath: packageManifestPath,
                 packageSettings: packageSettings,
                 repoUpdate: repoUpdate,
@@ -247,7 +249,7 @@ final class FetchService {
             logger.info("Dependencies resolved and fetched successfully.", metadata: .success)
         }
     }
-    
+
     private func checkDuplicates(_ dependencies: [CocoapodsDependencies.Dependency]) throws {
         var seen = Set<String>()
         for dep in dependencies {

@@ -50,8 +50,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/geko-tech/project-description.git",
       "state" : {
-        "branch" : "release/1.2.0",
-        "revision" : "897f9d928f336098a765069cb97632c262c28184"
+        "branch" : "registry",
+        "revision" : "0ddf7468e98f271b647e4f69d8a0d774887605ec"
       }
     },
     {

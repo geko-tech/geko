@@ -16,8 +16,6 @@ public enum Constants {
     public static let helpersDirectoryName: String = "ProjectDescriptionHelpers"
     public static let signingDirectoryName: String = "Signing"
 
-    public static let masterKey = "master.key"
-    public static let encryptedExtension = "encrypted"
     public static let templatesDirectoryName: String = "Templates"
     public static let stencilsDirectoryName: String = "Stencils"
     public static let vendorDirectoryName: String = "vendor"
@@ -36,16 +34,24 @@ public enum Constants {
         public static let generateMetadataName = "generate_metadata.json"
     }
 
+    public enum GekoSandboxDirectory {
+        public static let name = ".geko"
+        public static let registryDir = "Registry"
+    }
+
     public enum DependenciesDirectory {
         public static let dependenciesFileName = "Dependencies.swift"
         public static let name = "Dependencies"
         public static let graphName = "graph.json"
         public static let lockfilesDirectoryName = "Lockfiles"
+        public static let publishedDirectoryName = "PublishedPackages"
         public static let packageSwiftName = "Package.swift"
         public static let cocoapodsLockfileName = "Cocoapods.lock"
+        public static let registryLockfileName = "Registry.lock"
         public static let cocoapodsSandboxName = "CocoapodsSandbox.lock"
-        public static let packageSandboxName = "PackageSandbox.lock"
+        public static let registrySandboxName = "RegistrySandbox.lock"
         public static let packageResolvedName = "Package.resolved"
+        public static let packageSandboxName = "PackageSandbox.lock"
         public static let packageBuildDirectoryName = ".build"
         public static let workspaceStateName = "workspace-state.json"
         public static let swiftPackageManagerDirectoryName = "SwiftPackageManager"

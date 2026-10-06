@@ -17,6 +17,7 @@ enum ParseJsonError: FatalError {
 public enum ParseJsonContext {
     case file(path: AbsolutePath)
     case podspec(path: AbsolutePath)
+    case url(url: String)
 
     var description: String {
         switch self {
@@ -24,6 +25,8 @@ public enum ParseJsonContext {
             return "json file \(path)"
         case let .podspec(path):
             return "json from podspec file \(path).\nYou can review json yourself by using command 'pod ipc spec \(path)'"
+        case let .url(url):
+            return "url '\(url)'"
         }
     }
 }
