@@ -470,6 +470,39 @@ final class XcodeBuildControllerTests: GekoUnitTestCase {
         XCTAssertTrue(system.called(command))
     }
 
+    func test_test_when_scheme_name_requires_shell_escaping() throws {
+        // Given
+        let path = try temporaryPath()
+        let xcworkspacePath = path.appending(component: "Project.xcworkspace")
+        let target = XcodeBuildTarget.workspace(xcworkspacePath)
+        let scheme = "MyProject (UI Tests)"
+
+        var command = ["/usr/bin/xcrun", "xcodebuild", "test", "-scheme", "'MyProject (UI Tests)'"]
+        command.append(contentsOf: target.xcodebuildArguments)
+        system.succeedCommand(command, output: "output")
+
+        // When
+        try subject.test(
+            target,
+            scheme: scheme,
+            destination: nil,
+            action: .test,
+            rosetta: false,
+            derivedDataPath: nil,
+            resultBundlePath: nil,
+            arguments: [],
+            retryCount: 0,
+            testTargets: [],
+            skipTestTargets: [],
+            testPlanConfiguration: nil,
+            passthroughXcodeBuildArguments: [],
+            eventHandler: nil
+        )
+
+        // Then
+        XCTAssertTrue(system.called(command))
+    }
+
     func test_archive() throws {
         // Given
         let path = try temporaryPath()
@@ -494,6 +527,33 @@ final class XcodeBuildControllerTests: GekoUnitTestCase {
             archivePath: archivePath,
             arguments: [.configuration("Release")],
             derivedDataPath: derivedDataPath
+        )
+
+        // Then
+        XCTAssertTrue(system.called(command))
+    }
+
+    func test_archive_when_scheme_name_requires_shell_escaping() throws {
+        // Given
+        let path = try temporaryPath()
+        let projectPath = path.appending(component: "Project.xcodeproj")
+        let archivePath = path.appending(component: "Project.xcarchive")
+        let target = XcodeBuildTarget.project(projectPath)
+        let scheme = "MyProject (UI Tests)"
+
+        var command = ["/usr/bin/xcrun", "xcodebuild", "archive", "-scheme", "'MyProject (UI Tests)'"]
+        command.append(contentsOf: target.xcodebuildArguments)
+        command.append(contentsOf: ["-archivePath", archivePath.pathString])
+        system.succeedCommand(command, output: "output")
+
+        // When
+        try subject.archive(
+            target,
+            scheme: scheme,
+            clean: false,
+            archivePath: archivePath,
+            arguments: [],
+            derivedDataPath: nil
         )
 
         // Then

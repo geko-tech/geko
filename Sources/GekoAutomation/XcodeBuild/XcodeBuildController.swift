@@ -136,7 +136,7 @@ public final class XcodeBuildController: XcodeBuildControlling {
         command.append(xcodeBuildAction.rawValue)
 
         // Scheme
-        command.append(contentsOf: ["-scheme", scheme])
+        command.append(contentsOf: ["-scheme", scheme.spm_shellEscaped()])
 
         // Target
         command.append(contentsOf: target.xcodebuildArguments)
@@ -230,7 +230,7 @@ public final class XcodeBuildController: XcodeBuildControlling {
         command.append(XcodeBuildAction.archive.rawValue)
 
         // Scheme
-        command.append(contentsOf: ["-scheme", scheme])
+        command.append(contentsOf: ["-scheme", scheme.spm_shellEscaped()])
 
         // Target
         command.append(contentsOf: target.xcodebuildArguments)
