@@ -7,8 +7,6 @@ import GekoGraph
 import GekoSupport
 import Yams
 
-private let rootName = "root"
-
 class DependenciesInteractor {
     typealias Package = String
     typealias Version = ProjectDescription.PackageVersion
@@ -38,35 +36,55 @@ class DependenciesInteractor {
         }
 
         let dependenciesContext = try await createDependenciesContext(
+            projectRootPath: path,
             for: dependencies,
             config: config,
-            update: shouldUpdate,
+            update: repoUpdate,
             cocoapodsLockfile: lockfile,
             dependenciesDirectory: dependenciesDirectory,
             cocoapodsCdnCacheDirectory: cocoapodsPathProvider.userRepoCacheDir,
-            cocoapodsGitCacheDirectory: cocoapodsPathProvider.userRepoCacheDir
+            cocoapodsGitCacheDirectory: cocoapodsPathProvider.userRepoCacheDir,
+            generatorPaths: generatorPaths
         )
 
-        let resolver = PubGrubSolver(dependencyProvider: dependenciesContext)
+        let dependenciesGraph = try await dependenciesContext.resolve()
 
-        let resolvedPackages: [Package: Version]
-        do {
-            resolvedPackages = try await resolver.resolve(package: rootName, version: .init(1, 0, 0))
-        } catch let PubGrubError<Package, Version>.noSolution(derivationTree) {
-            throw CocoapodsDependenciesResolverError.noSolution(
-                DefaultStringReporter.report(derivationTree: derivationTree, colored: Environment.shared.shouldOutputBeColoured)
-            )
+        let newLockfile = CocoapodsLockfile.from(dependenciesGraph: dependenciesGraph.cocoapodsGraph)
+
+        logger.info("Installing Cocoapods dependencies", metadata: .subsection)
+        let cocoapodsDownloader = CocoapodsDependencyDownloader(
+            pathProvider: cocoapodsPathProvider
+        )
+
+        var graph = try await installCocoapodsDependencies(
+            dependenciesGraph.cocoapodsGraph,
+            defaultForceLinking: dependencies.cocoapods!.defaultForceLinking,
+            forceLinking: dependencies.cocoapods!.forceLinking ?? [:],
+            pathProvider: cocoapodsPathProvider,
+            fsCache: dependenciesContext.cocoapodsFSCache
+        )
+
+        let registryGraph = try await RegistryDependenciesInstaller(
+            pathProvider: cocoapodsPathProvider
+        ).install(dependencies: dependenciesGraph.registryGraph)
+
+        try graph = graph.merging(with: registryGraph)
+
+        if deployment {
+            guard let lockfile else {
+                throw CocoapodsInteractorError.missingLockfileInDeployment
+            }
+
+            try lockfile.compare(to: newLockfile)
         }
+        try newLockfile.write(to: lockfilePath)
 
-        let packages = try await dependenciesContext.extractGraph(for: resolvedPackages)
+        let cleanupService = CocoapodsCleanupService(pathProvider: cocoapodsPathProvider)
+        try cleanupService.cleanup()
 
-        for smth in packages.cocoapodsGraph.specs {
-            print(smth.spec.name, smth.subspecs, smth.version, smth.source)
-        }
+        try? save(dependencies: dependencies.cocoapods!, lockfile: newLockfile, path: FileHandler.shared.currentPath)
 
-//        dump(packages)
-
-        exit(0)
+        return graph
     }
 
     public func install_old(
@@ -146,6 +164,8 @@ class DependenciesInteractor {
 
         let dependenciesGraph = try await resolver.resolve()
         let newLockfile = CocoapodsLockfile.from(dependenciesGraph: dependenciesGraph.cocoapodsGraph)
+
+        exit(0)
 
         logger.info("Installing Cocoapods dependencies", metadata: .subsection)
         let downloader = CocoapodsDependencyDownloader(

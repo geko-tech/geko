@@ -10,7 +10,8 @@ import PubGrub
 private let rootName = "root"
 
 struct RegistryDependencyGraph {
-    var specs: [RegistryPackage]
+    var specs: [(RegistryPackage, RegistrySource)]
+    var publishedSpecs: [RegistrySpec]
 }
 
 struct DependencyGraph {
@@ -19,7 +20,7 @@ struct DependencyGraph {
 
     static let empty: DependencyGraph = .init(
         cocoapodsGraph: .init(specs: []),
-        registryGraph: .init(specs: [])
+        registryGraph: .init(specs: [], publishedSpecs: [])
     )
 }
 

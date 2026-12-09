@@ -118,6 +118,7 @@ final class RegistryPrepareService {
                         type: .local
                     ))
                 default:
+                    // TODO:
                     fatalError("фатал ерруре: депенденси тайп \(dep) из нот эвэйлабл фор паблишд пакаджес. Target: '\(target.name)' in package '\(project.name)'")
                 }
             }

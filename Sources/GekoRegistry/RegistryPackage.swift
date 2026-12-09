@@ -10,9 +10,11 @@ public struct RegistryPackage: Codable {
     public let version: PackageVersion
     public let dependencies: [PackageDependency]
 
+    // TODO: license
+    // TODO: meta
+
     public let artifact: Artifact
 
-    public let flavors: [String]?
     public let modules: [Module]
 
     public init(
@@ -20,7 +22,6 @@ public struct RegistryPackage: Codable {
         version: PackageVersion,
         dependencies: [PackageDependency],
         artifact: Artifact = .init(path: nil),
-        flavors: [String]? = nil,
         modules: [Module] = []
     ) {
         self.name = name
@@ -29,7 +30,6 @@ public struct RegistryPackage: Codable {
 
         self.artifact = artifact
 
-        self.flavors = flavors
         self.modules = modules
     }
 }

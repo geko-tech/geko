@@ -21,7 +21,7 @@ final class RegistryDependenciesInstaller {
         var result = GekoCore.DependenciesGraph.none
 
         for spec in dependencies.specs {
-            result = try result.merging(with: convertSpec(spec: spec))
+            result = try result.merging(with: convertSpec(spec: spec.0))
         }
 
         return result

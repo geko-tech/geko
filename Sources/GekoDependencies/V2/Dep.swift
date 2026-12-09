@@ -1,13 +1,14 @@
+import Collections
 import Foundation
-import GekoCore
 import GekoCocoapods
-import GekoLoader
 import GekoGraph
+import GekoLoader
+import GekoRegistry
 import GekoSupport
 import ProjectDescription
 import PubGrub
-import Collections
-import Yams
+
+private let rootName = "root"
 
 struct SpecAndVersion: Hashable, Equatable {
     var name: String
@@ -25,8 +26,8 @@ enum DependencySource: Hashable {
     case cocoapodsFS
     case registryApi(url: String)
     case registryGit(url: String)
-    // case registryGitRef(url: String, ref: ProjectDescription.RegistryDependencies.GitRef)
     case registryFS
+    case registryPublished
 }
 
 enum DependencySourceSpecifier {
@@ -39,9 +40,13 @@ enum DependencySourceSpecifier {
     case registryApi(url: String)
     case registryGit(url: String)
     case registryFS
+    case registryPublished
 }
 
 class DependenciesContext {
+    typealias Package = String
+    typealias Version = CocoapodsVersion
+
     let projectDependencies: ProjectDescription.Dependencies
 
     let defaultSources: [DependencySource]
@@ -49,13 +54,9 @@ class DependenciesContext {
 
     var cocoapodsRepoCaches: [String: CocoapodsRepoCache]
     var cocoapodsFSCache: CocoapodsFSCache
-    // var cocoapodsGitRefCaches: [UrlAndRef: CocoapodsGitRefCache]
-    // var cocoapodsLocalCaches: [AbsolutePath: CocoapodsLocalCache]
-    //
-    // var registryApiCaches: [String: RegistryApiCache]
-    // var registryGitCaches: [String: RegistryGitCache]
-    // var registryGitRefCaches: [UrlAndRef: RegistryGitRefCache]
-    // var registryLocalCaches: [AbsolutePath: RegistryLocalCache]
+
+    var registryFSCache: RegistryFSCache
+    var registryPublishedCache: RegistryPublishedCache
 
     var packageDecisions: [String: DependencySourceSpecifier]
     var packageVersionDecisions: [SpecAndVersion: DependencySource]
@@ -68,7 +69,9 @@ class DependenciesContext {
         cocoapodsLockfile: CocoapodsLockfile?,
         packageDecisions: [String: DependencySourceSpecifier],
         cocoapodsRepoCaches: [String: CocoapodsRepoCache],
-        cocoapodsFSCache: CocoapodsFSCache
+        cocoapodsFSCache: CocoapodsFSCache,
+        registryFSCache: RegistryFSCache,
+        registryPublishedCache: RegistryPublishedCache
     ) {
         self.projectDependencies = rootDependencies
         self.cocoapodsLockfile = cocoapodsLockfile
@@ -76,14 +79,100 @@ class DependenciesContext {
         self.packageDecisions = packageDecisions
         self.cocoapodsRepoCaches = cocoapodsRepoCaches
         self.cocoapodsFSCache = cocoapodsFSCache
+        self.registryFSCache = registryFSCache
+        self.registryPublishedCache = registryPublishedCache
 
         // source of each version is determined during version resolution
         self.packageVersionDecisions = [:]
         self.availableVersionsCache = [:]
     }
+
+    func resolve() async throws -> DependencyGraph {
+        let resolver = PubGrubSolver(dependencyProvider: self)
+
+        let resolvedPackages: [Package: Version]
+        do {
+            resolvedPackages = try await resolver.resolve(package: rootName, version: Version(1, 0, 0))
+        } catch let PubGrubError<Package, Version>.noSolution(derivationTree) {
+            throw CocoapodsDependenciesResolverError.noSolution(
+                DefaultStringReporter.report(derivationTree: derivationTree, colored: Environment.shared.shouldOutputBeColoured)
+            )
+            // fatalError()
+        }
+
+        // let dependenciesGraph = try await extractGraph(for: resolvedPackages)
+        //
+        // return dependenciesGraph
+
+        typealias SpecsMap = [String: (
+            spec: CocoapodsSpec,
+            version: CocoapodsVersion,
+            subspecs: Set<String>,
+            source: CocoapodsSource
+        )]
+        var specs: SpecsMap = [:]
+
+        var packages: [(RegistryPackage, RegistrySource)] = []
+        var publishedPackages: [RegistrySpec] = []
+
+        for (package, version) in resolvedPackages {
+            guard package != "root" else { continue }
+
+            guard let source = packageVersionDecisions[SpecAndVersion(name: package, version: version)] else {
+                // TODO:
+                fatalError()
+            }
+
+            let components = package.components(separatedBy: "/")
+            let name = components[0]
+
+            if specs[name] == nil {
+                switch source {
+                case let .cocoapodsCdn(url), let .cocoapodsGit(url):
+                    let spec = try await cocoapodsRepoCaches[url]!.spec(for: name, version: version)
+                    let specSource = if case .cocoapodsCdn = source {
+                        CocoapodsSource.cdn(url: url)
+                    } else {
+                        CocoapodsSource.gitRepo(url: url)
+                    }
+
+                    specs[name] = (spec, version, [], specSource)
+                case .cocoapodsFS:
+                    let (spec, source) = try cocoapodsFSCache.specAndSource(for: name, version: version)
+
+                    specs[name] = (spec, version, [], source)
+                case let .registryApi(url):
+                    continue
+                case let .registryGit(url):
+                    continue
+                case .registryFS:
+                    let (package, source) = try registryFSCache.packageAndSource(for: name, version: version)
+
+                    packages.append((package, source))
+                case .registryPublished:
+                    let package = registryPublishedCache.package(for: name)
+                    publishedPackages.append(package)
+                }
+            }
+
+            if components.count > 1 {
+                let subspec = components[1...].joined(separator: "/")
+                specs[name]!.subspecs.insert(subspec)
+            }
+        }
+
+        return DependencyGraph(
+            cocoapodsGraph: CocoapodsDependencyGraph(specs: Array(specs.values)),
+            registryGraph: RegistryDependencyGraph(
+                specs: packages,
+                publishedSpecs: publishedPackages
+            )
+        )
+    }
 }
 
 func createDependenciesContext(
+    projectRootPath: AbsolutePath,
     for dependencies: ProjectDescription.Dependencies,
     config: Config,
     update: Bool,
@@ -91,6 +180,7 @@ func createDependenciesContext(
     dependenciesDirectory: AbsolutePath,
     cocoapodsCdnCacheDirectory: AbsolutePath,
     cocoapodsGitCacheDirectory: AbsolutePath,
+    generatorPaths: GeneratorPaths
 ) async throws -> DependenciesContext {
     var seenDefaultSources: Set<DependencySource> = []
     var defaultSources: [DependencySource] = []
@@ -135,7 +225,6 @@ func createDependenciesContext(
             switch dep {
             case let .git(name, source, ref):
                 remoteGitPodspecs.append((name: name, url: source, ref: ref))
-                // depSource = DependencySource.cocoapodsGitRef(url: source, ref: ref)
                 depSource = .cocoapodsFS
             case let .path(name, path):
                 localPodspecs.append((name: name, path: path))
@@ -179,7 +268,6 @@ func createDependenciesContext(
     }
 
     if let cocoapods = dependencies.cocoapods {
-        dump(cocoapods.repos)
         for url in cocoapods.repos {
             let defaultSource = DependencySource.cocoapodsCdn(url: url)
             if seenDefaultSources.insert(defaultSource).inserted {
@@ -202,19 +290,27 @@ func createDependenciesContext(
     }
 
     let cocoapodsFSCache = try await createAndInitializeCocoapodsFSCache(
+        projectRootPath: projectRootPath,
         localPodspecs: localPodspecs,
         remoteGitPodspecs: remoteGitPodspecs,
         update: update,
         config: config,
+        generatorPaths: generatorPaths,
         cocoapodsPathProvider: CocoapodsPathProvider(
             dependenciesDirectory: dependenciesDirectory
         )
     )
 
+    let registryFSCache = try await createAndInitializeRegistryFSCache(
+        dependencies: dependencies.registry!,
+        update: update,
+        config: config,
+        generatorPaths: generatorPaths
+    )
+
     for source in sources {
         switch source {
         case let .cocoapodsCdn(urlStr):
-            dump(source)
             let cacheDir = cocoapodsCdnCacheDirectory.appending(component: reponame(for: urlStr))
             guard let url = URL(string: urlStr) else { fatalError() }
             cocoapodsRepoCaches[urlStr] = try await CocoapodsRepoCache.createAndInitializeCdnCache(
@@ -230,12 +326,19 @@ func createDependenciesContext(
                 cacheDir: cacheDir,
                 repoUpdate: update
             )
-        case .cocoapodsFS, .registryApi, .registryGit, .registryFS:
+        case .cocoapodsFS, .registryApi, .registryGit, .registryFS, .registryPublished:
             break
         }
     }
 
-    let packageDecisions = constructSpecifiers(for: dependencies)
+    let registryPublishedCache = try initializeRegistryPublishedCache(
+        projectRootPath: projectRootPath
+    )
+
+    let packageDecisions = constructSpecifiers(
+        for: dependencies,
+        registryPublishedCache: registryPublishedCache
+    )
 
     return DependenciesContext(
         defaultSources: defaultSources,
@@ -243,11 +346,16 @@ func createDependenciesContext(
         cocoapodsLockfile: cocoapodsLockfile,
         packageDecisions: packageDecisions,
         cocoapodsRepoCaches: cocoapodsRepoCaches,
-        cocoapodsFSCache: cocoapodsFSCache
+        cocoapodsFSCache: cocoapodsFSCache,
+        registryFSCache: registryFSCache,
+        registryPublishedCache: registryPublishedCache
     )
 }
 
-func constructSpecifiers(for dependencies: ProjectDescription.Dependencies) -> [String: DependencySourceSpecifier] {
+func constructSpecifiers(
+    for dependencies: ProjectDescription.Dependencies,
+    registryPublishedCache: RegistryPublishedCache
+) -> [String: DependencySourceSpecifier] {
     var result: [String: DependencySourceSpecifier] = [:]
 
     // TODO: Throw error when duplicates
@@ -287,60 +395,14 @@ func constructSpecifiers(for dependencies: ProjectDescription.Dependencies) -> [
         }
     }
 
+    for package in registryPublishedCache.allPublishedPackages() {
+        result[package] = .registryPublished
+    }
+
     return result
 }
 
-extension DependenciesContext {
-    func extractGraph(for resolvedPackages: [String: PackageVersion]) async throws -> DependencyGraph {
-        typealias SpecsMap = [String: (
-            spec: CocoapodsSpec,
-            version: CocoapodsVersion,
-            subspecs: Set<String>,
-            source: CocoapodsSource
-        )]
-        var specs: SpecsMap = [:]
-
-        for (package, version) in resolvedPackages {
-            guard package != "root" else { continue }
-
-            guard let source = packageVersionDecisions[SpecAndVersion(name: package, version: version)] else {
-                fatalError()
-            }
-
-            switch source {
-            case let .cocoapodsCdn(url), let .cocoapodsGit(url):
-                let components = package.components(separatedBy: "/")
-                let name = components[0]
-                let spec = try await cocoapodsRepoCaches[url]!.spec(for: name, version: version)
-                let specSource = if case .cocoapodsCdn = source {
-                    CocoapodsSource.cdn(url: url)
-                } else {
-                    CocoapodsSource.gitRepo(url: url)
-                }
-            case .cocoapodsFS:
-                let components = package.components(separatedBy: "/")
-                let name = components[0]
-                let (spec, source) = try cocoapodsFSCache.specAndSource(for: package, version: version)
-            case let .registryApi(url):
-                continue
-            case let .registryGit(url):
-                continue
-            case .registryFS:
-                continue
-            }
-        }
-
-        return DependencyGraph(
-            cocoapodsGraph: CocoapodsDependencyGraph(specs: Array(specs.values)),
-            registryGraph: RegistryDependencyGraph(specs: [])
-        )
-    }
-}
-
 extension DependenciesContext: PubGrubDependencyProvider {
-    typealias Package = String
-    typealias Version = ProjectDescription.PackageVersion
-
     private struct AvailableVersionsSet {
         var release: [Version] = []
         var preRelease: [Version] = []
@@ -355,67 +417,39 @@ extension DependenciesContext: PubGrubDependencyProvider {
     }
 
     func choosePackageVersion(
-        potentialPackages: borrowing [(Package, VersionSet<Version>)]
+        potentialPackages: [(Package, VersionSet<Version>)]
     ) async throws -> (Package, Version?) {
-        print("choose package version")
-
         assert(potentialPackages.count > 0)
 
-        var packageVersions: [Package: AvailableVersionsSet] = [:]
+        let (pkg, range) = potentialPackages[0]
 
-        var minimalVersionsPackage = ""
-        var minimalVersionsCount = Int.max
+        let versions = try await availableVersions(for: pkg)
+            .filter { v in range.contains(v) }
 
-//        for (pkg, range) in potentialPackages {
-        for i in 0 ..< potentialPackages.count {
-            let (pkg, range) = potentialPackages[i]
-            let availableVersions = try await availableVersions(for: pkg)
-
-            var versions: [Version] = []
-            for i in 0 ..< availableVersions.count {
-                if range.contains(availableVersions[i]) {
-                    versions.append(availableVersions[i])
-                }
-            }
-
-            var set = AvailableVersionsSet()
-            for v in versions {
-                if v.isPreRelease {
-                    set.preRelease.append(v)
-                } else {
-                    set.release.append(v)
-                }
-                set.preRelease.sort()
-                set.release.sort()
-            }
-            packageVersions[pkg] = set
-
-            if versions.count > 0, minimalVersionsCount > versions.count {
-                minimalVersionsCount = versions.count
-                minimalVersionsPackage = pkg
+        var set = AvailableVersionsSet()
+        for v in versions {
+            if v.isPreRelease {
+                set.preRelease.append(v)
+            } else {
+                set.release.append(v)
             }
         }
+        set.preRelease.sort()
+        set.release.sort()
 
-        if minimalVersionsPackage == "" {
-            return (packageVersions.first!.key, nil)
+        if let lockfileVersion = cocoapodsLockfile?.version(for: pkg),
+            set.contains(lockfileVersion)
+            {
+            return (pkg, lockfileVersion)
         }
 
-        let speca = minimalVersionsPackage.split(separator: "/")[0]
-        if let lockfileVersion = cocoapodsLockfile?.version(for: String(speca)),
-            packageVersions[minimalVersionsPackage]!.contains(lockfileVersion)
-        {
-            return (minimalVersionsPackage, lockfileVersion)
-        }
-
-        return (minimalVersionsPackage, packageVersions[minimalVersionsPackage]!.last)
+        return (pkg, set.last)
     }
 
     func getDependencies(
         package: String,
         version: Version
     ) async throws -> PubGrub.Dependencies<Package, Version> {
-        print("getDependnecies \(package) version: \(version)")
-
         if package == "root" {
             return try rootDependencies()
         }
@@ -441,8 +475,20 @@ extension DependenciesContext: PubGrubDependencyProvider {
             )
             let constraints = cocoapodsDeps.mapValues { $0.toVersionSet() }
             return .known(.init(constraints: constraints))
-        case .registryApi, .registryGit, .registryFS:
+        case .registryApi, .registryGit:
             return .unknown
+        case .registryFS:
+            let deps = try registryFSCache.dependencies(
+                for: package, version: version
+            )
+            let constraints = deps.mapValues { $0.toVersionSet() }
+            return .known(.init(constraints: constraints))
+        case .registryPublished:
+            let deps = try registryPublishedCache.dependencies(
+                for: package, version: version
+            )
+            let constraints = deps.mapValues { $0.toVersionSet() }
+            return .known(.init(constraints: constraints))
         }
     }
 
@@ -517,9 +563,62 @@ extension DependenciesContext: PubGrubDependencyProvider {
 
         for dep in projectDependencies.registry?.dependencies ?? [] {
             switch dep {
-            // TODO:
-            default:
-                break
+            case let .remote(name, requirement, _, _):
+                switch requirement {
+                case let .exact(versionStr):
+                    guard let version = PackageVersion.parse(from: versionStr) else {
+                        throw CocoapodsVersionError.invalidVersion(
+                            versionStr, specName: name, context: "while loading Dependencies.swift"
+                        )
+                    }
+                    constraints[name] = .exact(version: version)
+                case let .atLeast(versionStr):
+                    guard let minVersion = PackageVersion.parse(from: versionStr) else {
+                        throw CocoapodsVersionError.invalidVersion(
+                            versionStr, specName: name, context: "while loading Dependencies.swift"
+                        )
+                    }
+                    if minVersion.isPreRelease {
+                        constraints[name] = .init(
+                            release: .higherThan(version: minVersion.asReleaseVersion()),
+                            preRelease: .exact(version: minVersion)
+                        )
+                    } else {
+                        constraints[name] = .init(
+                            release: .higherThan(version: minVersion),
+                            preRelease: .none()
+                        )
+                    }
+                case let .upToNextMinor(versionStr):
+                    guard let version = PackageVersion.parse(from: versionStr) else {
+                        throw CocoapodsVersionError.invalidVersion(
+                            versionStr, specName: name, context: "while loading Dependencies.swift"
+                        )
+                    }
+                    let minVersion = version.asReleaseVersion()
+                    let maxVersion = minVersion.bumpMinor()
+                    constraints[name] = .init(
+                        release: .between(minVersion, maxVersion),
+                        preRelease: version.isPreRelease ? .exact(version: version) : .none()
+                    )
+                case let .upToNextMajor(versionStr):
+                    guard let version = CocoapodsVersion.parse(from: versionStr) else {
+                        throw CocoapodsVersionError.invalidVersion(
+                            versionStr, specName: name, context: "while loading Dependencies.swift"
+                        )
+                    }
+                    let minVersion = version.asReleaseVersion()
+                    let maxVersion = minVersion.bumpMajor()
+                    constraints[name] = .init(
+                        release: .between(minVersion, maxVersion),
+                        preRelease: version.isPreRelease ? .exact(version: version) : .none()
+                    )
+                }
+            case let .local(path, _):
+                guard let (name, version) = try registryFSCache.nameAndVersion(at: path) else {
+                    fatalError("")
+                }
+                constraints[name] = .exact(version: version)
             }
         }
 
@@ -564,13 +663,21 @@ extension DependenciesContext: PubGrubDependencyProvider {
         case .cocoapodsFS:
             sourcesToLookup.append(.cocoapodsFS)
         case .anyRegistry:
-            break
-        case let .registryApi(_url):
-            break
-        case let .registryGit(_url):
-            break
+            for source in defaultSources {
+                switch source {
+                case .registryApi, .registryGit:
+                    sourcesToLookup.append(source)
+                default: break
+                }
+            }
+        case let .registryApi(url):
+            sourcesToLookup.append(.registryApi(url: url))
+        case let .registryGit(url):
+            sourcesToLookup.append(.registryGit(url: url))
         case .registryFS:
-            break
+            sourcesToLookup.append(.registryFS)
+        case .registryPublished:
+            sourcesToLookup.append(.registryPublished)
         }
 
         var versions: Set<Version> = []
@@ -585,8 +692,12 @@ extension DependenciesContext: PubGrubDependencyProvider {
             case .cocoapodsFS:
                 let specName = pkg.components(separatedBy: "/")[0]
                 sourceVersions = cocoapodsFSCache.availableVersions(of: specName)
-            case .registryApi, .registryGit, .registryFS:
+            case .registryApi, .registryGit:
                 sourceVersions = []
+            case .registryFS:
+                sourceVersions = registryFSCache.availableVersions(of: pkg)
+            case .registryPublished:
+                sourceVersions = registryPublishedCache.availableVersions(of: pkg)
             }
 
             versions.formUnion(sourceVersions)

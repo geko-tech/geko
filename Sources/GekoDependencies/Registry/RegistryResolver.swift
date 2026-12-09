@@ -130,7 +130,7 @@ extension RegistryResolver: PubGrubDependencyProvider {
     }
 
     func resolve(packages: [String: PackageVersion]) async throws -> RegistryDependencyGraph {
-        var result: RegistryDependencyGraph = .init(specs: [])
+        var result: RegistryDependencyGraph = .init(specs: [], publishedSpecs: [])
 
         for kv in packages {
             let (package, version) = kv
@@ -141,7 +141,7 @@ extension RegistryResolver: PubGrubDependencyProvider {
                 fatalError("fatal errure, name: \(package), version: \(version)")
             }
 
-            result.specs.append(spec)
+            result.specs.append((spec, .path(path: "/")))
         }
 
         return result
