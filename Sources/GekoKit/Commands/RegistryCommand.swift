@@ -9,6 +9,7 @@ struct RegistryCommand: ParsableCommand {
             abstract: "A set of utilities related to geko registry.",
             subcommands: [
                 RegistryPrepareCommand.self,
+                PublishCommand.self,
             ]
         )
     }

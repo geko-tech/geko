@@ -9,7 +9,6 @@ public struct GekoCommand: AsyncParsableCommand {
         var subcommands: [ParsableCommand.Type] = [
             HelpEnvCommand.self,
             FetchCommand.self,
-            PublishCommand.self,
             RegistryCommand.self,
             CleanCommand.self,
             DumpCommand.self,
