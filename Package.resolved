@@ -46,6 +46,15 @@
       }
     },
     {
+      "identity" : "project-description",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/geko-tech/project-description.git",
+      "state" : {
+        "branch" : "registry",
+        "revision" : "0ddf7468e98f271b647e4f69d8a0d774887605ec"
+      }
+    },
+    {
       "identity" : "shellout",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/JohnSundell/ShellOut.git",
