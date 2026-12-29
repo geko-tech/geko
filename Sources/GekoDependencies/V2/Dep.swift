@@ -51,6 +51,7 @@ class DependenciesContext {
 
     let defaultSources: [DependencySource]
     let cocoapodsLockfile: CocoapodsLockfile?
+    let registryLockfile: RegistryLockfile?
 
     var cocoapodsRepoCaches: [String: CocoapodsRepoCache]
     var cocoapodsFSCache: CocoapodsFSCache
@@ -68,6 +69,7 @@ class DependenciesContext {
         defaultSources: [DependencySource],
         rootDependencies: ProjectDescription.Dependencies,
         cocoapodsLockfile: CocoapodsLockfile?,
+        registryLockfile: RegistryLockfile?,
         packageDecisions: [String: DependencySourceSpecifier],
         cocoapodsRepoCaches: [String: CocoapodsRepoCache],
         cocoapodsFSCache: CocoapodsFSCache,
@@ -77,6 +79,7 @@ class DependenciesContext {
     ) {
         self.projectDependencies = rootDependencies
         self.cocoapodsLockfile = cocoapodsLockfile
+        self.registryLockfile = registryLockfile
         self.defaultSources = defaultSources
         self.packageDecisions = packageDecisions
         self.cocoapodsRepoCaches = cocoapodsRepoCaches
@@ -180,6 +183,7 @@ func createDependenciesContext(
     config: Config,
     update: Bool,
     cocoapodsLockfile: CocoapodsLockfile?,
+    registryLockfile: RegistryLockfile?,
     dependenciesDirectory: AbsolutePath,
     cocoapodsCdnCacheDirectory: AbsolutePath,
     cocoapodsGitCacheDirectory: AbsolutePath,
@@ -357,6 +361,7 @@ func createDependenciesContext(
         defaultSources: defaultSources,
         rootDependencies: dependencies,
         cocoapodsLockfile: cocoapodsLockfile,
+        registryLockfile: registryLockfile,
         packageDecisions: packageDecisions,
         cocoapodsRepoCaches: cocoapodsRepoCaches,
         cocoapodsFSCache: cocoapodsFSCache,
@@ -451,6 +456,11 @@ extension DependenciesContext: PubGrubDependencyProvider {
         set.preRelease.sort()
         set.release.sort()
 
+        if let lockfileVersion = registryLockfile?.version(for: pkg),
+            set.contains(lockfileVersion)
+            {
+            return (pkg, lockfileVersion)
+        }
         if let lockfileVersion = cocoapodsLockfile?.version(for: pkg),
             set.contains(lockfileVersion)
             {

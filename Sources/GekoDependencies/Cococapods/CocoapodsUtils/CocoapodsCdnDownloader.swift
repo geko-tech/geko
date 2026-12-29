@@ -46,7 +46,6 @@ final class CocoapodsCdnDownloader: CocoapodsCdnDownloading {
         case .notChanged:
             return
         case let .changed(tempFile, responseEtag):
-            print("downloaded \(url)")
             try fileHandler.createFolder(destination.removingLastComponent())
             try fileHandler.delete(destination)
             try fileHandler.move(from: tempFile, to: destination)

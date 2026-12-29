@@ -37,8 +37,6 @@ public struct GenerateCommand: AsyncParsableCommand, HasTrackableParameters {
     var manifestOptions: ManifestOptions
 
     public func run() async throws {
-        print("ruuuuuuuun")
-
         let sources = try FocusedTargetsInputResolver().resolve(
             sources: options.sources,
             planPath: options.focusPlan
@@ -56,7 +54,6 @@ public struct GenerateCommand: AsyncParsableCommand, HasTrackableParameters {
 
         let fetchService = FetchService()
         if try await fetchService.needFetch(path: path, cache: cache) {
-            print("fetch")
             try await fetchService.run(
                 path: path,
                 update: false,
@@ -66,10 +63,7 @@ public struct GenerateCommand: AsyncParsableCommand, HasTrackableParameters {
             )
         }
 
-        print("after fetch ")
-
         if cache {
-            print("cache")
             try await CacheWarmService().run(
                 path: path,
                 profile: options.profile,
@@ -87,8 +81,6 @@ public struct GenerateCommand: AsyncParsableCommand, HasTrackableParameters {
                 handoff: options.handoff
             )
         } else {
-            print("generate")
-            do {
             try await GenerateService().run(
                 path: path,
                 noOpen: options.noOpen,
@@ -97,13 +89,7 @@ public struct GenerateCommand: AsyncParsableCommand, HasTrackableParameters {
                 focusTests: options.focusTests,
                 handoff: options.handoff
             )
-            } catch {
-                print(error)
-                throw error
-            }
         }
-
-        print("after generate")
 
         GenerateCommand.analyticsDelegate?.addParameters(
             [

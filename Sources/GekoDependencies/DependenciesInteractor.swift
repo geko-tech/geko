@@ -102,13 +102,22 @@ class DependenciesInteractor {
         let cocoapodsPathProvider = try CocoapodsPathProvider(dependenciesDirectory: dependenciesDirectory)
         let registryPathProvider = try RegistryPathProvider(dependenciesDirectory: dependenciesDirectory)
 
-        let lockfilePath = cocoapodsPathProvider.lockfilePath
-        var lockfile: CocoapodsLockfile? = nil
-        if !shouldUpdate, FileHandler.shared.exists(lockfilePath) {
+        let cocoapodsLockfilePath = cocoapodsPathProvider.lockfilePath
+        let registryLockfilePath = registryPathProvider.lockfilePath
+        var cocoapodsLockfile: CocoapodsLockfile? = nil
+        var registryLockfile: RegistryLockfile? = nil
+        if !shouldUpdate, FileHandler.shared.exists(cocoapodsLockfilePath) {
             do {
-                lockfile = try CocoapodsLockfile.load(from: lockfilePath)
+                cocoapodsLockfile = try CocoapodsLockfile.load(from: cocoapodsLockfilePath)
             } catch {
                 logger.warning("Cocoapods.lock file is damaged")
+            }
+        }
+        if !shouldUpdate, FileHandler.shared.exists(registryLockfilePath) {
+            do {
+                registryLockfile = try RegistryLockfile.load(from: registryLockfilePath)
+            } catch {
+                logger.warning("Registry.lock file is damaged")
             }
         }
 
@@ -117,7 +126,8 @@ class DependenciesInteractor {
             for: dependencies,
             config: config,
             update: repoUpdate,
-            cocoapodsLockfile: lockfile,
+            cocoapodsLockfile: cocoapodsLockfile,
+            registryLockfile: registryLockfile,
             dependenciesDirectory: dependenciesDirectory,
             cocoapodsCdnCacheDirectory: cocoapodsPathProvider.userRepoCacheDir,
             cocoapodsGitCacheDirectory: cocoapodsPathProvider.userRepoCacheDir,
@@ -127,7 +137,8 @@ class DependenciesInteractor {
 
         let dependenciesGraph = try await dependenciesContext.resolve()
 
-        let newLockfile = CocoapodsLockfile.from(dependenciesGraph: dependenciesGraph.cocoapodsGraph)
+        let newCocoapodsLockfile = CocoapodsLockfile.from(dependenciesGraph: dependenciesGraph.cocoapodsGraph)
+        let newRegistryLockfile = RegistryLockfile.from(dependenciesGraph: dependenciesGraph.registryGraph)
 
         logger.info("Installing Cocoapods dependencies", metadata: .subsection)
         let cocoapodsDownloader = CocoapodsDependencyDownloader(
@@ -142,6 +153,7 @@ class DependenciesInteractor {
             fsCache: dependenciesContext.cocoapodsFSCache
         )
 
+        logger.info("Installing Registry dependencies", metadata: .subsection)
         let registryGraph = try await RegistryDependenciesInstaller(
             registryPathProvider: registryPathProvider
         ).install(dependencies: dependenciesGraph.registryGraph)
@@ -154,18 +166,24 @@ class DependenciesInteractor {
         )
 
         if deployment {
-            guard let lockfile else {
+            guard let cocoapodsLockfile else {
+                throw CocoapodsInteractorError.missingLockfileInDeployment
+            }
+            guard let registryLockfile else {
                 throw CocoapodsInteractorError.missingLockfileInDeployment
             }
 
-            try lockfile.compare(to: newLockfile)
+            try cocoapodsLockfile.compare(to: newCocoapodsLockfile)
+            try registryLockfile.compare(to: newRegistryLockfile)
         }
-        try newLockfile.write(to: lockfilePath)
+        try newCocoapodsLockfile.write(to: cocoapodsLockfilePath)
+        try newRegistryLockfile.write(to: registryLockfilePath)
 
+        // TODO: cleanup
         // let cleanupService = CocoapodsCleanupService(pathProvider: cocoapodsPathProvider)
         // try cleanupService.cleanup()
 
-        try? save(dependencies: dependencies.cocoapods!, lockfile: newLockfile, path: FileHandler.shared.currentPath)
+        try? save(dependencies: dependencies.cocoapods!, lockfile: newCocoapodsLockfile, path: FileHandler.shared.currentPath)
 
         return graph
     }
